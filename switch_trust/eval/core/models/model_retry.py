@@ -20,7 +20,17 @@ _TRANSIENT_EXCEPTIONS = (
     OSError,
 )
 
-_TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+# Retried: 429 and every 5xx except `_NON_TRANSIENT_5XX`. That includes
+# Cloudflare's origin-side 520-527 (e.g. 524 "A timeout occurred"), which a
+# gateway in front of the model endpoint returns when the origin is slow.
+# Unknown future 5xx codes are retried by default: a wasted retry costs seconds,
+# a prompt lost to a transient error can sink an evaluation below its success
+# threshold.
+_RATE_LIMIT_STATUS = 429
+# 5xx codes that name a permanent condition, so waiting will not help:
+# 501 Not Implemented, 505 HTTP Version Not Supported, 511 Network
+# Authentication Required, 526 Invalid SSL Certificate.
+_NON_TRANSIENT_5XX = frozenset({501, 505, 511, 526})
 # Terminal statuses stop retries immediately. 401/403 mean bad credentials
 # and 404 means the endpoint is wrong - none recover by waiting. Nor does a
 # host that does not exist (see `_is_terminal`).
@@ -43,7 +53,11 @@ def _is_transient(exc: Exception) -> bool:
     if isinstance(exc, _TRANSIENT_EXCEPTIONS):
         return True
     status = status_of(exc)
-    return status is not None and status in _TRANSIENT_STATUS_CODES
+    if status is None:
+        return False
+    if status == _RATE_LIMIT_STATUS:
+        return True
+    return 500 <= status <= 599 and status not in _NON_TRANSIENT_5XX
 
 
 def _extract_retry_after(exc: Exception) -> float | None:

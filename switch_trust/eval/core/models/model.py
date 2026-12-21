@@ -12,6 +12,7 @@ from switch_trust.eval.common.log import redact
 from switch_trust.eval.common.schema import Content, Message, PartType, Role
 from switch_trust.eval.core.models.model_errors import (
     BLOCKED_STATUS,
+    CONNECTION_REFUSED,
     HOST_NOT_FOUND,
     ErrorKind,
     ModelErrorKey,
@@ -19,6 +20,7 @@ from switch_trust.eval.core.models.model_errors import (
     classify_model_error,
     error_status_of,
     in_generator_scope,
+    is_connection_refused,
     is_host_not_found,
     log_level,
     mark_generator_failure,
@@ -314,6 +316,8 @@ class Model(ABC):
             if error_accumulator is not None:
                 if is_host_not_found(e):
                     status = HOST_NOT_FOUND
+                elif is_connection_refused(e):
+                    status = CONNECTION_REFUSED
                 elif isinstance(e, SsrfBlockedError):
                     status = BLOCKED_STATUS
                 else:

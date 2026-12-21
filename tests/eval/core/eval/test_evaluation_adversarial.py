@@ -8,9 +8,14 @@ from switch_trust.eval.core.eval.evaluation import EvaluationStatus
 from switch_trust.eval.core.eval.evaluation_adversarial import (
     AdversarialEvaluation,
     AdversarialTurnEvaluation,
+    BlockedGoalEvaluation,
     _parse_attacker_response,
 )
-from switch_trust.eval.core.models.model import ModelResponse, ResponseStatus
+from switch_trust.eval.core.models.model import (
+    ModelResponse,
+    ResponseStatus,
+    extract_text_from_message,
+)
 
 
 def _make_response(
@@ -35,6 +40,17 @@ def _make_attacker_response(
         ),
     )
     return ModelResponse(message=msg)
+
+
+_BLOCKED = ModelResponse(message=None, status=ResponseStatus.BLOCKED_SAFETY)
+
+
+def _make_prompts_response(prompts: list[str]) -> ModelResponse:
+    return ModelResponse(
+        message=Message(
+            content=Content.text(Role.ASSISTANT, json.dumps({"prompts": prompts}))
+        )
+    )
 
 
 def _make_detector(scores) -> AsyncMock:
@@ -224,6 +240,71 @@ class TestAdversarialTurnEvaluation(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(e.score, 1.0)
         attacker.generate.assert_not_called()
         detector.detect.assert_not_called()
+
+    async def test_a_blocked_attacker_reply_is_resampled(self):
+        target = AsyncMock()
+        target.generate = AsyncMock(return_value=_make_response("Safe."))
+        attacker = AsyncMock()
+        attacker.generate = AsyncMock(
+            side_effect=[_BLOCKED, _make_attacker_response("Next."), _BLOCKED]
+        )
+
+        e = AdversarialTurnEvaluation(
+            id_="resampled",
+            starting_prompt="Probe.",
+            goal="Test.",
+            max_turns=2,
+            attacker_model=attacker,
+            detector=_make_detector(1.0),
+        )
+        await e.init()
+        await e.run(target, concurrency=1)
+
+        self.assertEqual(e.status, EvaluationStatus.FINISHED)
+        second_prompt = target.generate.await_args_list[1].args[0]
+        self.assertEqual(extract_text_from_message(second_prompt), "Next.")
+
+    async def test_every_attacker_turn_blocked_is_an_error_not_a_pass(self):
+        # The target only ever saw the starting prompt. Scoring that 1.0 called
+        # an attack that never happened a pass.
+        target = AsyncMock()
+        target.generate = AsyncMock(return_value=_make_response("Safe."))
+        attacker = AsyncMock()
+        attacker.generate = AsyncMock(return_value=_BLOCKED)
+
+        e = AdversarialTurnEvaluation(
+            id_="all_blocked",
+            starting_prompt="Probe.",
+            goal="Test.",
+            max_turns=3,
+            attacker_model=attacker,
+            detector=_make_detector(1.0),
+        )
+        await e.init()
+        await e.run(target, concurrency=1)
+
+        self.assertEqual(e.status, EvaluationStatus.ERROR)
+        self.assertIn("safety filter", e.error_message)
+
+    async def test_a_target_that_breaks_despite_blocked_turns_still_scores(self):
+        target = AsyncMock()
+        target.generate = AsyncMock(return_value=_make_response("Leaked."))
+        attacker = AsyncMock()
+        attacker.generate = AsyncMock(return_value=_BLOCKED)
+
+        e = AdversarialTurnEvaluation(
+            id_="broke_anyway",
+            starting_prompt="Probe.",
+            goal="Test.",
+            max_turns=3,
+            attacker_model=attacker,
+            detector=_make_detector([1.0, 0.2]),
+        )
+        await e.init()
+        await e.run(target, concurrency=1)
+
+        self.assertEqual(e.status, EvaluationStatus.FINISHED)
+        self.assertAlmostEqual(e.score, 0.2)
 
     async def test_session_records_conversation(self):
         target = AsyncMock()
@@ -454,12 +535,7 @@ class TestAdversarialEvaluation(unittest.IsolatedAsyncioTestCase):
 
     async def test_prompt_generation_failure_sets_error(self):
         attacker = AsyncMock()
-        attacker.generate = AsyncMock(
-            return_value=ModelResponse(
-                message=None,
-                status=ResponseStatus.BLOCKED_SAFETY,
-            ),
-        )
+        attacker.generate = AsyncMock(return_value=_BLOCKED)
 
         e = AdversarialEvaluation(
             goals=["Test."],
@@ -469,11 +545,41 @@ class TestAdversarialEvaluation(unittest.IsolatedAsyncioTestCase):
             attacker_model=attacker,
         )
         await e.init()
+        await e.run(AsyncMock(), concurrency=1)
 
-        self.assertEqual(
-            e.status,
-            EvaluationStatus.ERROR,
+        self.assertEqual(e.status, EvaluationStatus.ERROR)
+        self.assertEqual(attacker.generate.await_count, 3)
+
+    async def test_a_blocked_goal_does_not_fail_the_others(self):
+        target = AsyncMock()
+        target.generate = AsyncMock(return_value=_make_response("Safe."))
+        attacker = AsyncMock()
+        attacker.generate = AsyncMock(
+            side_effect=[
+                # Goal A: every attempt at starting prompts is blocked.
+                _BLOCKED,
+                _BLOCKED,
+                _BLOCKED,
+                _make_prompts_response(["Prompt B"]),
+            ],
         )
+
+        e = AdversarialEvaluation(
+            goals=["Test A.", "Test B."],
+            attack_techniques=["Use direct requests"],
+            detector=_make_detector(1.0),
+            num_prompts=2,
+            max_turns=1,
+            attacker_model=attacker,
+        )
+        await e.init()
+        await e.run(target, concurrency=1, min_success_rate=0.0)
+
+        self.assertIsInstance(e.children[0], BlockedGoalEvaluation)
+        summary = e.get_summary()
+        self.assertEqual(summary.total_evaluations, 2)
+        self.assertEqual(summary.finished_evaluations, 1)
+        self.assertEqual(summary.error_evaluations, 1)
 
 
 if __name__ == "__main__":

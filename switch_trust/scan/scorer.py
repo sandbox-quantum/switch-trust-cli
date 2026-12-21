@@ -117,7 +117,21 @@ def score_finding(subcategory: str, source: str = "static") -> tuple[float, str,
 
 
 def map_bandit_to_taxonomy(bandit_rule_id: str, message: str) -> tuple[str, str]:
-    """Map a Bandit rule ID to the ASI-aligned taxonomy category/subcategory."""
+    """Map a Bandit rule ID to the ASI-aligned taxonomy category/subcategory.
+
+    A rule with no explicit or keyword mapping returns ``("beyond_asi",
+    "bandit_<rule id>")`` rather than a false ASI match — see the comment at
+    the bottom of the function body. ``subcategory`` must stay a bounded,
+    stable key: it feeds a persistent vulnerability fingerprint
+    (``agent_security_scanner._write_findings_to_inventory``), so a free-text
+    value — Bandit's own message varies per call site for some rules, e.g.
+    B113 is ``f"Call to {qualname} without timeout"`` — would mint a new
+    fingerprint for what is the same underlying rule, and any consumer
+    indexing on subcategory as a bounded set would see an unbounded one.
+    The message still becomes the finding's title/description
+    (``agent_scanner.convert_static_findings``); it just isn't the identity
+    key.
+    """
     rule_map = {
         # ASI05 — Unexpected Code Execution
         "B102": ("asi05_unexpected_code_execution", "arbitrary_code_execution"),
@@ -139,10 +153,28 @@ def map_bandit_to_taxonomy(bandit_rule_id: str, message: str) -> tuple[str, str]
         "B105": ("asi03_identity_privilege_abuse", "hardcoded_credentials"),
         "B106": ("asi03_identity_privilege_abuse", "hardcoded_credentials"),
         "B107": ("asi03_identity_privilege_abuse", "hardcoded_credentials"),
-        "B501": ("asi03_identity_privilege_abuse", "missing_auth_on_endpoint"),
-        "B502": ("asi03_identity_privilege_abuse", "missing_auth_on_endpoint"),
-        "B503": ("asi03_identity_privilege_abuse", "missing_auth_on_endpoint"),
-        "B504": ("asi03_identity_privilege_abuse", "missing_auth_on_endpoint"),
+        # ASI07 — TLS/certificate weaknesses are a transport-security problem,
+        # not missing authentication: request_with_no_cert_validation (B501)
+        # and the bad-TLS-version/defaults rules (B502-B504) all leave the
+        # channel itself untrustworthy, which is exactly what
+        # unencrypted_agent_channel covers (its own remediation text calls out
+        # "Enable certificate verification").
+        #
+        # One-time churn, accepted deliberately: subcategory (and the title
+        # derived from it) feed a persistent vulnerability fingerprint
+        # (agent_security_scanner._write_findings_to_inventory hashes
+        # subcategory + title + file + line). Moving these four rules off
+        # missing_auth_on_endpoint changes that fingerprint, so an existing
+        # stored finding for one of them is orphaned and reappears as "new"
+        # on the next scan — any triage state (suppressed, accepted-risk)
+        # attached to the old one does not carry over. That persistence lives
+        # in the storage backend this package uploads events to, not here, so
+        # there is no migration to write in this package; backfilling old
+        # fingerprints (if wanted) is a separate, storage-side change.
+        "B501": ("asi07_insecure_interagent_comms", "unencrypted_agent_channel"),
+        "B502": ("asi07_insecure_interagent_comms", "unencrypted_agent_channel"),
+        "B503": ("asi07_insecure_interagent_comms", "unencrypted_agent_channel"),
+        "B504": ("asi07_insecure_interagent_comms", "unencrypted_agent_channel"),
         # ASI01 — Goal hijack via template injection
         "B701": ("asi01_agent_goal_hijack", "indirect_prompt_injection"),
         "B702": ("asi01_agent_goal_hijack", "indirect_prompt_injection"),
@@ -165,11 +197,25 @@ def map_bandit_to_taxonomy(bandit_rule_id: str, message: str) -> tuple[str, str]
     if "hardcoded" in msg_lower or "password" in msg_lower or "secret" in msg_lower:
         return ("asi03_identity_privilege_abuse", "hardcoded_credentials")
     if "tls" in msg_lower or "ssl" in msg_lower or "certificate" in msg_lower:
-        return ("asi03_identity_privilege_abuse", "missing_auth_on_endpoint")
+        return ("asi07_insecure_interagent_comms", "unencrypted_agent_channel")
     if "sql" in msg_lower or "injection" in msg_lower:
         return ("asi02_tool_misuse", "unvalidated_tool_input")
 
-    return rule_map.get(bandit_rule_id, ("asi02_tool_misuse", "unvalidated_tool_input"))
+    if bandit_rule_id in rule_map:
+        return rule_map[bandit_rule_id]
+
+    # A rule with no explicit or keyword mapping (e.g. B113 "Call to requests
+    # without timeout", B110 bare except:pass, B311 weak PRNG) is generic
+    # Python hygiene, not an agent-specific risk — filing it under
+    # unvalidated_tool_input gave unrelated hygiene findings an agent-risk
+    # title. get_finding_metadata's beyond_asi fallback already exists for
+    # exactly this "didn't fit the taxonomy" case (see the AI-reasoning path
+    # in taxonomy.category_for_subcategory); reuse it here, keyed on the rule
+    # id rather than the message — see the docstring above for why.
+    return (
+        "beyond_asi",
+        f"bandit_{bandit_rule_id.lower()}" if bandit_rule_id else "beyond_asi",
+    )
 
 
 # ── OpenGrep rule → (ASI category key, subcategory) ──────────────────────────

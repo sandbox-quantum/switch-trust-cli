@@ -68,10 +68,27 @@ class TestAnthropicModel(unittest.IsolatedAsyncioTestCase):
 
         model = AnthropicModel(client=mock_client, model="claude-sonnet-4-6-20250514")
         msg = Message(content=Content.text(Role.USER, "Hi"))
-        await model.generate(msg, temperature=0.7)
+        await model.generate(msg, stop_sequences=["END"])
 
         call_kwargs = mock_client.messages.create.call_args.kwargs
-        self.assertEqual(call_kwargs["temperature"], 0.7)
+        self.assertEqual(call_kwargs["stop_sequences"], ["END"])
+
+    async def test_sampling_params_never_sent(self):
+        # The SDK's messages.create() has no temperature/top_p/top_k argument,
+        # so sending one raises TypeError before any request goes out. The
+        # stored config's temperature and any per-call override are dropped.
+        mock_client = MagicMock()
+        mock_client.messages.create = AsyncMock(return_value=_make_response("Hi"))
+
+        model = AnthropicModel(
+            client=mock_client, model="claude-sonnet-5", temperature=0.0
+        )
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg, temperature=0.7, top_p=0.9, top_k=40)
+
+        call_kwargs = mock_client.messages.create.call_args.kwargs
+        for param in ("temperature", "top_p", "top_k"):
+            self.assertNotIn(param, call_kwargs)
 
     async def test_generate_system_message(self):
         mock_client = MagicMock()

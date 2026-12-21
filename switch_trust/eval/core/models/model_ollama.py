@@ -23,10 +23,17 @@ class OllamaModel(Model):
         model: str,
         host: str = "http://localhost:11434",
         temperature: float = 0.0,
+        api_key: str | None = None,
+        headers: dict[str, str] | None = None,
     ):
+        # A bare Ollama ignores auth, but the OpenAI SDK requires *some* key,
+        # hence the placeholder. One behind an authenticating gateway takes a
+        # real key, or an ``Authorization`` in ``headers``, which the SDK lets
+        # override its own bearer header.
         self._client = AsyncOpenAI(
             base_url=f"{host}/v1",
-            api_key="ollama",
+            api_key=api_key or "ollama",
+            default_headers=headers or None,
         )
         self._model = model
         self._temperature = temperature

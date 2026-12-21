@@ -413,6 +413,15 @@ async def _run_adk_async(
     return final_text, exit_reason
 
 
+def _default_summary(exit_reason: str, error_reason: str | None) -> str:
+    """The summary shown when the model gave none, saying how the run ended."""
+    if exit_reason == "error":
+        return f"AI reasoning failed ({error_reason or 'error'}), static findings only."
+    if exit_reason in BUDGET_EXIT_REASONS:
+        return f"AI reasoning stopped early ({exit_reason}), partial results."
+    return "Agentic investigation complete."
+
+
 def _classify_reasoning_failure(exc: Exception, domain: FailureDomain) -> str | None:
     """Which bounded `error_reason` the trace carries out for `exc`.
 
@@ -614,7 +623,7 @@ def run_agentic_reasoning(
 
     # Collect results
     findings = dispatcher.session_findings
-    summary = "Agentic investigation complete."
+    summary = _default_summary(exit_reason, error_reason)
 
     if final_text:
         clean = final_text.strip()

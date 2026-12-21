@@ -61,6 +61,10 @@ class ErrorKind(str, Enum):
     BLOCKED = "blocked"
     INVALID_CONFIG = "invalid_config"
     PLAN_LIMIT_EXCEEDED = "plan_limit_exceeded"
+    # The agent was removed from discovery (CHOO-2433); the worker skipped the run.
+    AGENT_REMOVED = "agent_removed"
+    # The scheduler stopped enqueueing after repeated endpoint failures (CHOO-4459).
+    SCHEDULE_PAUSED = "schedule_paused"
     # Ours to fix: a parse failure, a judge/generator outage, an unexpected bug.
     INTERNAL_ERROR = "internal_error"
     # A target-model failure we could not place. Distinct from internal_error so
@@ -164,6 +168,11 @@ def _sdk_transport_kind(exc: Exception) -> ErrorKind | None:
 HOST_NOT_FOUND = "host_not_found"
 
 
+# Recorded as the status of a call the endpoint's host refused. A tunnel or
+# server that is not listening; per-call retries cover a brief restart.
+CONNECTION_REFUSED = "connection_refused"
+
+
 # Recorded as the status of a call the SSRF guard refused. No retry fixes it.
 BLOCKED_STATUS = "blocked"
 
@@ -188,6 +197,18 @@ def is_host_not_found(exc: Exception) -> bool:
     """
     os_error = getattr(exc, "os_error", None)
     return isinstance(os_error, socket.gaierror) and os_error.errno == socket.EAI_NONAME
+
+
+def is_connection_refused(exc: BaseException | None) -> bool:
+    """Whether the host refused the connection (nothing listening on the port).
+
+    Walks `__cause__`: the OpenAI SDK raises `APIConnectionError` from the refusal.
+    """
+    while exc is not None:
+        if isinstance(getattr(exc, "os_error", exc), ConnectionRefusedError):
+            return True
+        exc = exc.__cause__
+    return False
 
 
 def status_of(exc: Exception) -> int | None:
@@ -318,7 +339,7 @@ def classify_model_error(exc: Exception) -> ErrorKind:
 
     Covers HTTP and transport failures, plus the SSRF guard's refusal and a tenant
     credential refused for its token endpoint. Other platform-level causes (an
-    invalid eval config) are layered on by `platform/errors.py::classify_run_error`,
+    invalid eval config) are layered on by `platform/errors.py::classify_agent_error`,
     which `core` cannot import.
     """
     if is_generator_failure(exc):

@@ -16,6 +16,7 @@ from switch_trust.eval.core.models.model import (
 )
 from switch_trust.eval.core.models.model_errors import (
     BLOCKED_STATUS,
+    CONNECTION_REFUSED,
     HOST_NOT_FOUND,
     ErrorKind,
     SsrfBlockedError,
@@ -25,7 +26,10 @@ from switch_trust.eval.core.models.model_per_endpoint_limiter import (
     PerEndpointLimiter,
 )
 from switch_trust.eval.core.models.model_retry import RetryModel
-from tests.eval.core.models.test_model_errors import dns_error
+from tests.eval.core.models.test_model_errors import (
+    dns_error,
+    refused_error,
+)
 
 
 class StubModel(Model):
@@ -267,6 +271,22 @@ class TestModelErrorTracking(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_records_connection_refused_as_its_status(self):
+        model = StubModel(error=refused_error())
+
+        with track_model_errors() as error_acc:
+            with self.assertRaises(OSError):
+                await model.generate("hello")
+
+        self.assertEqual(
+            error_acc.counts(),
+            {
+                ModelErrorKey(
+                    "StubModel", CONNECTION_REFUSED, None, ErrorKind.UNREACHABLE, None
+                ): 1
+            },
+        )
+
     async def test_records_ssrf_block_as_its_status(self):
         model = StubModel(error=SsrfBlockedError("internal"))
 
@@ -370,12 +390,12 @@ class TestModelErrorTracking(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_a_statusless_failure_still_records_none(self):
-        """A bare connection refusal carries no code anywhere, and the "None"
-        it stringifies to is what `_NETWORK_FAILURE_STATUSES` matches on."""
-        model = StubModel(error=ConnectionRefusedError("refused"))
+        """A connection reset carries no code anywhere, and the "None" it
+        stringifies to is what `_NETWORK_FAILURE_STATUSES` matches on."""
+        model = StubModel(error=ConnectionResetError("reset"))
 
         with track_model_errors() as error_acc:
-            with self.assertRaises(ConnectionRefusedError):
+            with self.assertRaises(ConnectionResetError):
                 await model.generate("hello")
 
         statuses = {key.status for key in error_acc.counts()}

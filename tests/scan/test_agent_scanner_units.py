@@ -147,12 +147,40 @@ class TestMapBanditToTaxonomy(unittest.TestCase):
         self.assertEqual(cat, "asi03_identity_privilege_abuse")
         self.assertEqual(sub, "hardcoded_credentials")
 
-    def test_unknown_rule_returns_default(self):
+    def test_unknown_rule_returns_beyond_asi_with_a_stable_key(self):
+        # A rule with no explicit or keyword mapping is generic Python
+        # hygiene, not an agent-specific risk — it must not inherit
+        # unvalidated_tool_input's "Unvalidated Tool Input Parameters" title.
+        # subcategory is keyed on the rule id, not the free-text message,
+        # since the message can vary per call site for some rules (B113
+        # interpolates the call) and subcategory feeds a persistent
+        # vulnerability fingerprint — see map_bandit_to_taxonomy's docstring.
         from switch_trust.scan.scorer import map_bandit_to_taxonomy
 
         cat, sub = map_bandit_to_taxonomy("B999", "something benign")
-        self.assertEqual(cat, "asi02_tool_misuse")
-        self.assertEqual(sub, "unvalidated_tool_input")
+        self.assertEqual(cat, "beyond_asi")
+        self.assertEqual(sub, "bandit_b999")
+
+    def test_b501_is_transport_security_not_missing_auth(self):
+        # B501-B504 (disabled/weak TLS certificate validation) are a
+        # transport-security weakness, not missing authentication on an
+        # agent endpoint.
+        from switch_trust.scan.scorer import map_bandit_to_taxonomy
+
+        cat, sub = map_bandit_to_taxonomy(
+            "B501", "Requests call with verify=False disabling SSL certificate checks."
+        )
+        self.assertEqual(cat, "asi07_insecure_interagent_comms")
+        self.assertEqual(sub, "unencrypted_agent_channel")
+
+    def test_tls_keyword_fallback_is_transport_security(self):
+        from switch_trust.scan.scorer import map_bandit_to_taxonomy
+
+        cat, sub = map_bandit_to_taxonomy(
+            "B999", "Possible TLS downgrade: certificate verification disabled."
+        )
+        self.assertEqual(cat, "asi07_insecure_interagent_comms")
+        self.assertEqual(sub, "unencrypted_agent_channel")
 
 
 class TestMapOpenGrepToTaxonomy(unittest.TestCase):

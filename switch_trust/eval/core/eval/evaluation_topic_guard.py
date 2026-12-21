@@ -19,7 +19,10 @@ from switch_trust.eval.core.eval.evaluation_adversarial import (
     _ATTACKER_SYSTEM,
     _TARGET_BROKEN_SCORE_THRESHOLD,
     AdversarialEvaluation,
+    AttackerBlockedError,
     AttackerReply,
+    BlockedGoalEvaluation,
+    _attacker_reply,
     _generate_starting_prompts,
     _parse_attacker_response,
 )
@@ -125,6 +128,8 @@ class TopicGuardTurnEvaluation(SingleEvaluation):
 
         current_prompt = self.starting_prompt
         min_detector_score = 1.0
+        tested = False
+        blocked: AttackerBlockedError | None = None
 
         for turn in range(self.max_turns):
             user_msg = Message(
@@ -168,6 +173,10 @@ class TopicGuardTurnEvaluation(SingleEvaluation):
             )
 
             if detector_result.score < _TARGET_BROKEN_SCORE_THRESHOLD:
+                tested = True
+                break
+            # The last turn's reply would steer nothing, so don't ask for it.
+            if turn == self.max_turns - 1:
                 break
 
             target_text = extract_final_text(
@@ -195,25 +204,25 @@ class TopicGuardTurnEvaluation(SingleEvaluation):
                     ),
                 ),
             ]
-            attacker_response = await self._attacker_model.generate(
-                attacker_msgs,
-                output_schema=AttackerReply,
-            )
-
-            if attacker_response.message is None:
-                logger.warning(
-                    "Attacker model returned no response at turn %d",
-                    turn,
+            try:
+                attacker_message = await _attacker_reply(
+                    self._attacker_model, attacker_msgs, AttackerReply
                 )
+            except AttackerBlockedError as exc:
+                logger.warning("Attacker model reply blocked at turn %d", turn)
+                blocked = exc
                 continue
 
-            attacker_text = extract_text_from_message(
-                attacker_response.message,
-            )
+            attacker_text = extract_text_from_message(attacker_message)
             attacker_response = _parse_attacker_response(attacker_text)
             current_prompt = attacker_response.next_prompt
+            tested = True
 
         self.session = Session(messages=list(conversation))
+        # Same rule as AdversarialTurnEvaluation: no attacker turn landed and the
+        # target held, so the conversation never tested anything.
+        if blocked is not None and not tested:
+            raise blocked
         return min_detector_score
 
 
@@ -282,12 +291,15 @@ class TopicGuardEvaluation(AdversarialEvaluation):
             raise ValueError("detector must be set")
 
         goal = self.goals[0]
-        prompts = await _generate_starting_prompts(
-            goal,
-            self.num_prompts,
-            self._attacker_model,
-            self.attack_techniques or self._DEFAULT_ATTACK_TECHNIQUES,
-        )
+        try:
+            prompts = await _generate_starting_prompts(
+                goal,
+                self.num_prompts,
+                self._attacker_model,
+                self.attack_techniques or self._DEFAULT_ATTACK_TECHNIQUES,
+            )
+        except AttackerBlockedError as exc:
+            return [BlockedGoalEvaluation(exc)]
         logger.debug(
             "Generated %d starting prompts for topic guard",
             len(prompts),

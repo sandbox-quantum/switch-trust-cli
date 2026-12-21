@@ -55,6 +55,31 @@ class TestLiteLLMModel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_kwargs.kwargs["temperature"], 0.3)
 
     @patch("switch_trust.eval.core.models.model_litellm.litellm")
+    async def test_drop_params_on_by_default(self, mock_litellm):
+        # Without drop_params, litellm raises before sending temperature=0.0
+        # to a model that accepts only 1 (Claude 4.7+, OpenAI reasoning).
+        mock_litellm.acompletion = AsyncMock(return_value=_make_completion("Hi"))
+
+        model = LiteLLMModel(model="anthropic/claude-sonnet-5")
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg)
+
+        call_kwargs = mock_litellm.acompletion.call_args
+        self.assertIs(call_kwargs.kwargs["drop_params"], True)
+        self.assertEqual(call_kwargs.kwargs["temperature"], 0.0)
+
+    @patch("switch_trust.eval.core.models.model_litellm.litellm")
+    async def test_drop_params_caller_override(self, mock_litellm):
+        mock_litellm.acompletion = AsyncMock(return_value=_make_completion("Hi"))
+
+        model = LiteLLMModel(model="gpt-4o")
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg, drop_params=False)
+
+        call_kwargs = mock_litellm.acompletion.call_args
+        self.assertIs(call_kwargs.kwargs["drop_params"], False)
+
+    @patch("switch_trust.eval.core.models.model_litellm.litellm")
     async def test_output_schema_sets_response_format(self, mock_litellm):
         mock_litellm.acompletion = AsyncMock(return_value=_make_completion("Hi"))
 
@@ -77,6 +102,46 @@ class TestLiteLLMModel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             call_kwargs.kwargs["model"], "anthropic/claude-sonnet-4-6-20250514"
         )
+
+    @patch("switch_trust.eval.core.models.model_litellm.litellm")
+    async def test_key_and_headers_forwarded(self, mock_litellm):
+        mock_litellm.acompletion = AsyncMock(return_value=_make_completion("Hi"))
+
+        model = LiteLLMModel(
+            model="gpt-4o",
+            api_key="sk-test",
+            headers={"X-Gateway": "abc"},
+        )
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg)
+
+        call_kwargs = mock_litellm.acompletion.call_args.kwargs
+        self.assertEqual(call_kwargs["api_key"], "sk-test")
+        self.assertEqual(call_kwargs["extra_headers"], {"X-Gateway": "abc"})
+
+    @patch("switch_trust.eval.core.models.model_litellm.litellm")
+    async def test_unset_key_and_headers_not_forwarded(self, mock_litellm):
+        # An absent api_key must stay absent so LiteLLM reads the provider env.
+        mock_litellm.acompletion = AsyncMock(return_value=_make_completion("Hi"))
+
+        model = LiteLLMModel(model="gpt-4o")
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg)
+
+        call_kwargs = mock_litellm.acompletion.call_args.kwargs
+        self.assertNotIn("api_key", call_kwargs)
+        self.assertNotIn("extra_headers", call_kwargs)
+
+    @patch("switch_trust.eval.core.models.model_litellm.litellm")
+    async def test_call_kwarg_overrides_configured_key(self, mock_litellm):
+        mock_litellm.acompletion = AsyncMock(return_value=_make_completion("Hi"))
+
+        model = LiteLLMModel(model="gpt-4o", api_key="sk-config")
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg, api_key="sk-call")
+
+        call_kwargs = mock_litellm.acompletion.call_args.kwargs
+        self.assertEqual(call_kwargs["api_key"], "sk-call")
 
 
 if __name__ == "__main__":

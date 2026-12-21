@@ -19,7 +19,11 @@ from switch_trust.cli.exit_codes import CliExit, ExitCode
 from switch_trust.cli.http_status_kinds import StatusKind, status_kind
 from switch_trust.eval.common.utils import resolve_env
 from switch_trust.eval.core.eval.evaluation import EvaluationStatus
-from switch_trust.eval.core.models.model_errors import HOST_NOT_FOUND, ErrorKind
+from switch_trust.eval.core.models.model_errors import (
+    CONNECTION_REFUSED,
+    HOST_NOT_FOUND,
+    ErrorKind,
+)
 from switch_trust.eval.db.base.eval.model_eval_types import DbModelEvaluation
 from switch_trust.eval.db.base.models.model_types import ModelType
 
@@ -873,7 +877,9 @@ async def handle_run(
 # (`db/base/models/model_helpers.py::_create_inner_model` omits `api_key=`
 # entirely, leaving the SDK to read its own). Only these three types are
 # listed because only they have a fallback to check: `ollama` and `litellm`
-# need no key of ours, `openai_compatible` defaults to a placeholder one, and
+# take a `key` but run without one (a bare Ollama ignores auth, and LiteLLM
+# reads each provider's own env var), `openai_compatible` defaults to a
+# placeholder one, and
 # the agent/HTTP types carry their credential in `headers`, where a missing
 # var is already a config error `resolve_env` reports by name.
 #
@@ -1013,14 +1019,14 @@ _EXIT_FOR_ERROR_KIND = {
     ErrorKind.TIMEOUT: ExitCode.TIMEOUT,
 }
 
-# The two statuses `ModelErrorKey.status` records for `UNREACHABLE` when no
-# HTTP status exists at all: `model.py` stamps `HOST_NOT_FOUND` on an NXDOMAIN
-# and otherwise records `getattr(exc, "status", None)`, which stringifies to
-# the literal `"None"` for a bare connection refusal. Either means the network
+# The statuses `ModelErrorKey.status` records for `UNREACHABLE` when no HTTP
+# status exists at all: `model.py` stamps `HOST_NOT_FOUND` on an NXDOMAIN and
+# `CONNECTION_REFUSED` on a refused connection, and otherwise records
+# `status_of(exc)`, which stringifies to the literal `"None"`. Each means the network
 # itself is the problem, not the endpoint or its answer, hence exit 60.
-# Neither is an HTTP status, which is why they stay here rather than joining
+# None is an HTTP status, which is why they stay here rather than joining
 # the shared `StatusKind` table.
-_NETWORK_FAILURE_STATUSES = frozenset({HOST_NOT_FOUND, str(None)})
+_NETWORK_FAILURE_STATUSES = frozenset({HOST_NOT_FOUND, CONNECTION_REFUSED, str(None)})
 
 
 # Three `ErrorKind`s are coarser than the exit table and get sub-split on the
