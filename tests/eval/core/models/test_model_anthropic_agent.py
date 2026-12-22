@@ -80,6 +80,35 @@ class TestAnthropicAgentModel(unittest.IsolatedAsyncioTestCase):
         payload = call_args.kwargs["json"]
         self.assertEqual(payload["prompt"], "Hi")
 
+    @patch(
+        "switch_trust.eval.core.models.model_anthropic_agent.aiohttp.ClientSession"
+    )
+    async def test_headers_sent(self, mock_session_cls):
+        mock_session = _make_aiohttp_mocks({"response": "ok"})
+        mock_session_cls.return_value = mock_session
+
+        model = AnthropicAgentModel(headers={"Authorization": "Bearer test-token"})
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg)
+
+        self.assertEqual(
+            mock_session.post.call_args.kwargs["headers"],
+            {"Authorization": "Bearer test-token"},
+        )
+
+    @patch(
+        "switch_trust.eval.core.models.model_anthropic_agent.aiohttp.ClientSession"
+    )
+    async def test_no_headers_sends_empty(self, mock_session_cls):
+        mock_session = _make_aiohttp_mocks({"response": "ok"})
+        mock_session_cls.return_value = mock_session
+
+        model = AnthropicAgentModel()
+        msg = Message(content=Content.text(Role.USER, "Hi"))
+        await model.generate(msg)
+
+        self.assertEqual(mock_session.post.call_args.kwargs["headers"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

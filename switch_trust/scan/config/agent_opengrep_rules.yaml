@@ -34,6 +34,14 @@ rules:
 
   - id: adk-agent-no-instruction
     patterns:
+      # name=/model= are generic kwargs other frameworks' Agent(...) share
+      # (OpenAI Agents SDK, Agno both accept name=, model=, instructions=),
+      # so without this import guard the rule flagged any of them as an
+      # unconstrained ADK agent. Scope to files that actually import ADK's
+      # Agent — matches regardless of where Agent sits in the import list.
+      - pattern-inside: |
+          from google.adk.agents import Agent
+          ...
       - pattern: Agent(name=$N, model=$M, ...)
       - pattern-not: Agent(..., instruction=$I, ...)
     message: "ADK Agent without instruction parameter — agent behavior is unconstrained"
@@ -183,6 +191,10 @@ rules:
       subcategory: arbitrary_code_execution
 
   - id: adk-agent-code-executor
+    # Unscoped by import like adk-agent-no-instruction was, but checked: no
+    # other framework this scanner supports accepts a code_executor= kwarg
+    # on its Agent class, so this one has no demonstrated cross-framework
+    # false positive. Re-check if a future framework ever adds that name.
     patterns:
       - pattern: Agent(..., code_executor=$X, ...)
     message: "ADK Agent with code_executor enabled — arbitrary code execution risk if agent is compromised"
@@ -316,6 +328,10 @@ rules:
       subcategory: unbounded_agent_loop
 
   - id: adk-loop-no-max-iterations
+    # Unscoped by import like adk-agent-no-instruction was, but checked:
+    # LoopAgent is an ADK-specific class name, not shared by any other
+    # framework this scanner supports, so this one has no demonstrated
+    # cross-framework false positive.
     patterns:
       - pattern: LoopAgent(...)
       - pattern-not: LoopAgent(..., max_iterations=$N, ...)
@@ -479,6 +495,11 @@ rules:
       subcategory: unchecked_agent_delegation
 
   - id: adk-agent-unchecked-delegation
+    # Unscoped by import like adk-agent-no-instruction was, but checked: no
+    # other framework this scanner supports accepts a sub_agents= kwarg on
+    # its Agent class (OpenAI uses handoffs=, CrewAI's Crew uses agents=,
+    # AutoGen's teams use participants=), so this one has no demonstrated
+    # cross-framework false positive.
     patterns:
       - pattern: Agent(..., sub_agents=$X, ...)
       - pattern-not: Agent(..., before_agent_callback=$CB, ...)

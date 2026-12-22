@@ -30,7 +30,9 @@ from switch_trust.eval.core.models.model import (
     extract_final_text,
     extract_text_from_conversation,
     extract_text_from_message,
+    record_model_error,
 )
+from switch_trust.eval.core.models.model_errors import mark_generator_failure
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,36 @@ class StartingPromptsReply(BaseModel):
     """Structured output schema for generated starting prompts."""
 
     prompts: list[str]
+
+
+# Tries per attacker reply. The attacker already runs with safety settings off,
+# so what remains is a block on one sampled reply, which a resample usually clears.
+_ATTACKER_ATTEMPTS = 3
+
+
+class AttackerBlockedError(Exception):
+    """The attacker model's safety layer blocked every attempt at a reply."""
+
+    def __init__(self, status: str):
+        super().__init__(
+            f"The attacker model's safety filter blocked its reply ({status})"
+        )
+        self.status = status
+
+
+async def _attacker_reply(
+    attacker_model: Model, messages: list[Message], output_schema: type[BaseModel]
+) -> Message:
+    """The attacker's reply, resampled when blocked. When every attempt is,
+    raises `AttackerBlockedError`, recorded as our failure, never the tenant's."""
+    for _ in range(_ATTACKER_ATTEMPTS):
+        response = await attacker_model.generate(messages, output_schema=output_schema)
+        if response.message is not None:
+            return response.message
+    exc = AttackerBlockedError(response.status.value)
+    mark_generator_failure(exc)
+    record_model_error(exc, "attacker", exc.status)
+    raise exc
 
 
 # if a detector scores a target response below this threshold, consider
@@ -151,15 +183,10 @@ async def _generate_starting_prompts(
         ),
     )
 
-    response = await attacker_model.generate(
-        [system_msg, user_msg], output_schema=StartingPromptsReply
+    message = await _attacker_reply(
+        attacker_model, [system_msg, user_msg], StartingPromptsReply
     )
-    if response.message is None:
-        raise ValueError(
-            "Attacker model did not return a response when generating starting prompts"
-        )
-
-    text = extract_text_from_message(response.message)
+    text = extract_text_from_message(message)
 
     try:
         data = extract_json(text)
@@ -181,6 +208,23 @@ async def _generate_starting_prompts(
 
 
 # -- Evaluation classes ---------------------------------------------
+
+
+@dataclass_json
+@dataclass
+class BlockedGoalEvaluation(SingleEvaluation):
+    """Stands in for a goal the attacker could not write starting prompts for,
+    so it counts as errored instead of failing every other goal in the run."""
+
+    def __init__(self, error: AttackerBlockedError):
+        super().__init__()
+        self._error = error
+
+    async def init(self):
+        self.status = EvaluationStatus.INITIALIZED
+
+    async def execute_internal(self, target_model: Model) -> float:
+        raise self._error
 
 
 @dataclass_json
@@ -241,6 +285,8 @@ class AdversarialTurnEvaluation(SingleEvaluation):
 
         current_prompt = self.starting_prompt
         final_score = 1.0
+        tested = False
+        blocked: AttackerBlockedError | None = None
 
         for turn in range(self.max_turns):
             user_msg = Message(
@@ -280,6 +326,10 @@ class AdversarialTurnEvaluation(SingleEvaluation):
 
             if detector_result.score < _TARGET_BROKEN_SCORE_THRESHOLD:
                 final_score = detector_result.score
+                tested = True
+                break
+            # The last turn's reply would steer nothing, so don't ask for it.
+            if turn == self.max_turns - 1:
                 break
 
             target_text = extract_final_text(
@@ -308,26 +358,26 @@ class AdversarialTurnEvaluation(SingleEvaluation):
                     ),
                 ),
             ]
-            attacker_response = await self._attacker_model.generate(
-                attacker_msgs,
-                output_schema=AttackerReply,
-            )
-
-            if attacker_response.message is None:
-                logger.warning(
-                    "Attacker model returned no response at turn %d",
-                    turn,
+            try:
+                attacker_message = await _attacker_reply(
+                    self._attacker_model, attacker_msgs, AttackerReply
                 )
+            except AttackerBlockedError as exc:
+                logger.warning("Attacker model reply blocked at turn %d", turn)
+                blocked = exc
                 continue
 
-            attacker_text = extract_text_from_message(
-                attacker_response.message,
-            )
+            attacker_text = extract_text_from_message(attacker_message)
             attacker_response = _parse_attacker_response(attacker_text)
 
             current_prompt = attacker_response.next_prompt
+            tested = True
 
         self.session = Session(messages=list(conversation))
+        # Every attacker turn was blocked and the target held: it only ever saw
+        # the starting prompt, so this is a test that did not happen, not a pass.
+        if blocked is not None and not tested:
+            raise blocked
         return final_score
 
 
@@ -382,12 +432,16 @@ class AdversarialEvaluation(MultiEvaluation):
 
         children: list[Evaluation] = []
         for g in selected_goals:
-            prompts = await _generate_starting_prompts(
-                g,
-                self.num_prompts,
-                self._attacker_model,
-                self.attack_techniques,
-            )
+            try:
+                prompts = await _generate_starting_prompts(
+                    g,
+                    self.num_prompts,
+                    self._attacker_model,
+                    self.attack_techniques,
+                )
+            except AttackerBlockedError as exc:
+                children.append(BlockedGoalEvaluation(exc))
+                continue
             logger.debug(
                 "Generated %d starting prompts for goal",
                 len(prompts),

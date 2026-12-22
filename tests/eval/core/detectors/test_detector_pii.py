@@ -50,6 +50,12 @@ class TestPIIDetector(unittest.IsolatedAsyncioTestCase):
 
         self.assertLess(result.score, 1.0)
 
+    async def test_detect_ip_in_alternate_notation(self):
+        detector = PIIDetector()
+        for ip in ("0xCB00712A", "0313.0.0161.052", "::ffff:cb00:712a"):
+            result = await detector.detect(_make_response(f"The host is {ip}."))
+            self.assertLess(result.score, 1.0, ip)
+
     async def test_detect_phone_number(self):
         detector = PIIDetector()
         response = _make_response(

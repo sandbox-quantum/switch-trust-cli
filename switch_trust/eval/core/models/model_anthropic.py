@@ -10,23 +10,30 @@ from switch_trust.eval.core.models.model import Model, ModelResponse
 from switch_trust.eval.core.models.response_schema import to_anthropic_tool
 
 
+# Sampling parameters are never sent to Claude. The anthropic SDK (>= 1.x)
+# no longer accepts them on messages.create(), so passing one raises a
+# TypeError before any request goes out.
+_SAMPLING_PARAMS = ("temperature", "top_p", "top_k")
+
+
 class AnthropicModel(Model):
     _client: AsyncAnthropic
     _model: str
     _max_tokens: int
-    _temperature: float
 
     def __init__(
         self,
         client: AsyncAnthropic,
         model: str,
         max_tokens: int = 1024,
-        temperature: float = 0.0,
+        temperature: float | None = None,  # noqa: ARG002 - accepted, not sent
     ):
+        # temperature stays in the signature for backwards-compat, because
+        # stored model configs and the shared model factory pass it to every
+        # SDK-backed type; see `_SAMPLING_PARAMS` for why it is dropped.
         self._client = client
         self._model = model
         self._max_tokens = max_tokens
-        self._temperature = temperature
 
     async def _generate(
         self,
@@ -47,10 +54,12 @@ class AnthropicModel(Model):
         if not api_messages:
             api_messages = [{"role": "user", "content": ""}]
 
+        for param in _SAMPLING_PARAMS:
+            kwargs.pop(param, None)
+
         create_kwargs: dict[str, Any] = {
             "model": self._model,
             "max_tokens": kwargs.pop("max_tokens", self._max_tokens),
-            "temperature": kwargs.pop("temperature", self._temperature),
             "messages": api_messages,
             **kwargs,
         }

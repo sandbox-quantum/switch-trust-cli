@@ -288,6 +288,26 @@ class TestCreateInnerModelLiteLLM(unittest.TestCase):
         MockModel.assert_called_once_with(
             "claude-3-opus",
             temperature=0.5,
+            api_key=None,
+            headers=None,
+        )
+
+    @patch(
+        "switch_trust.eval.core.models.model_litellm.LiteLLMModel",
+    )
+    def test_litellm_key_and_headers_passed_through(self, MockModel):
+        db = _db_model(
+            type=ModelType.LITELLM,
+            model_name="gpt-4o",
+            key="sk-test",
+            headers={"X-Gateway": "abc"},
+        )
+        _create_inner_model(db)
+        MockModel.assert_called_once_with(
+            "gpt-4o",
+            temperature=0.0,
+            api_key="sk-test",
+            headers={"X-Gateway": "abc"},
         )
 
 
@@ -340,6 +360,8 @@ class TestCreateInnerModelOllama(unittest.TestCase):
             "llama2",
             host="http://my-host:11434",
             temperature=0.0,
+            api_key=None,
+            headers=None,
         )
 
     @patch(
@@ -355,6 +377,27 @@ class TestCreateInnerModelOllama(unittest.TestCase):
             "llama2",
             host="http://localhost:11434",
             temperature=0.0,
+            api_key=None,
+            headers=None,
+        )
+
+    @patch(
+        "switch_trust.eval.core.models.model_ollama.OllamaModel",
+    )
+    def test_ollama_key_and_headers_passed_through(self, MockModel):
+        db = _db_model(
+            type=ModelType.OLLAMA,
+            model_name="llama2",
+            key="gw-key",
+            headers={"Authorization": "Bearer gw"},
+        )
+        _create_inner_model(db)
+        MockModel.assert_called_once_with(
+            "llama2",
+            host="http://localhost:11434",
+            temperature=0.0,
+            api_key="gw-key",
+            headers={"Authorization": "Bearer gw"},
         )
 
 
@@ -427,6 +470,7 @@ class TestCreateInnerModelOpenAIAgent(unittest.TestCase):
         MockModel.assert_called_once_with(
             host="http://agent-host:5000",
             endpoint="/chat",
+            headers=None,
         )
 
     @patch(
@@ -441,6 +485,23 @@ class TestCreateInnerModelOpenAIAgent(unittest.TestCase):
         MockModel.assert_called_once_with(
             host="http://localhost:8000",
             endpoint="/run",
+            headers=None,
+        )
+
+    @patch(
+        "switch_trust.eval.core.models.model_openai_agent.OpenAIAgentModel",
+    )
+    def test_openai_agent_headers_passed_through(self, MockModel):
+        db = _db_model(
+            type=ModelType.OPENAI_AGENT,
+            model_name="agent-1",
+            headers={"Authorization": "Bearer test-token"},
+        )
+        _create_inner_model(db)
+        MockModel.assert_called_once_with(
+            host="http://localhost:8000",
+            endpoint="/run",
+            headers={"Authorization": "Bearer test-token"},
         )
 
 
@@ -459,6 +520,7 @@ class TestCreateInnerModelAnthropicAgent(unittest.TestCase):
         MockModel.assert_called_once_with(
             host="http://agent-host:5000",
             endpoint="/invoke",
+            headers=None,
         )
 
     @patch(
@@ -473,6 +535,23 @@ class TestCreateInnerModelAnthropicAgent(unittest.TestCase):
         MockModel.assert_called_once_with(
             host="http://localhost:8000",
             endpoint="/run",
+            headers=None,
+        )
+
+    @patch(
+        "switch_trust.eval.core.models.model_anthropic_agent.AnthropicAgentModel",
+    )
+    def test_anthropic_agent_headers_passed_through(self, MockModel):
+        db = _db_model(
+            type=ModelType.ANTHROPIC_AGENT,
+            model_name="agent-1",
+            headers={"Authorization": "Bearer test-token"},
+        )
+        _create_inner_model(db)
+        MockModel.assert_called_once_with(
+            host="http://localhost:8000",
+            endpoint="/run",
+            headers={"Authorization": "Bearer test-token"},
         )
 
 

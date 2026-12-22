@@ -38,15 +38,25 @@ if TYPE_CHECKING:
 
 
 class OpenAIAgentModel(Model):
-    """Sends prompts to an OpenAI Agents SDK agent over HTTP."""
+    """Sends prompts to an OpenAI Agents SDK agent over HTTP.
+
+    Args:
+        host: The HTTP host where the agent server is running.
+        endpoint: The path the prompt is POSTed to.
+        headers: Extra HTTP headers sent on every request, e.g. an
+            ``Authorization`` header for an agent behind an app-level
+            bearer token.
+    """
 
     def __init__(
         self,
         host: str = "http://localhost:8000",
         endpoint: str = "/run",
+        headers: dict[str, str] | None = None,
     ):
         self._host = host.rstrip("/")
         self._endpoint = endpoint
+        self._headers = headers or {}
 
     async def _generate(
         self,
@@ -66,6 +76,7 @@ class OpenAIAgentModel(Model):
             async with session.post(
                 f"{self._host}{self._endpoint}",
                 json={"input": prompt_text},
+                headers=self._headers,
             ) as resp:
                 await raise_for_status(resp)
                 data = await resp.json()

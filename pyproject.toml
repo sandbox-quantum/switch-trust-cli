@@ -1,6 +1,6 @@
 [project]
 name = "switch-trust-cli"
-version = "1.8.1"
+version = "1.8.2"
 description = "Command-line tool for evaluating agents, offering two features to assess agents via code scanning (`switch-trust scan`, whitebox testing) and runtime evaluation (`switch-trust eval`, blackbox testing)"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -12,8 +12,8 @@ authors = [
 # and tested against upstream, so an installed `switch-trust` runs what was
 # tested. Please raise an issue rather than re-pinning one in isolation.
 dependencies = [
-  "aiohttp>=3.14.3",
-  "anthropic>=0.25.0",
+  "aiohttp>=3.14.4",
+  "anthropic>=1.0",
   # Direct floor pin for transitive dependency of google-adk->google-auth
   # required for `pip-compile` to resolve the dependency tree.
   "pyOpenSSL>=26.4.0",
@@ -22,6 +22,13 @@ dependencies = [
   "cryptography>=50.0.0",
   "bandit==1.9.4",
   "cvss>=2.6",
+  # Direct floor pin for a transitive dependency of google-adk, to pull in
+  # the security fix for CVE-2026-96760.
+  "authlib>=1.9.0",
+  # Direct floor pin for a transitive dependency (google-cloud-aiplatform,
+  # httpcore, httpx and requests all pull it in), to pull in the security fix
+  # for GHSA-6q48-6c7w-9gw2.
+  "certifi>=2026.10.18",
   "datafog==4.4.0",
   "dataclasses-json==0.6.7",
   "detect-secrets==1.5.0",
@@ -60,6 +67,12 @@ dependencies = [
 # ``pip install switch-trust-cli[full]``.
 full = [
   "garak==0.14.0",
+  # Direct floor pin for a transitive dependency of garak, to pull in the
+  # security fixes for CVE-2026-112398, CVE-2026-112393, CVE-2026-112403 and
+  # CVE-2026-96639. Scoped to this extra rather than the core dependencies:
+  # garak is its only consumer here, so a plain (non-`full`) install should
+  # not gain a pin for a package it never installs.
+  "pillow>=13.0.0",
   "transformers[torch]==5.10.1",
 ]
 

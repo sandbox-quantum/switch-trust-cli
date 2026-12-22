@@ -224,6 +224,34 @@ class TestTopicGuardTurnEvaluation(
         self.assertAlmostEqual(e.score, 1.0)
         mock_detector.detect.assert_not_called()
 
+    async def test_every_attacker_turn_blocked_is_an_error_not_a_pass(self):
+        target = AsyncMock()
+        target.generate = AsyncMock(
+            return_value=ModelResponse(
+                message=Message(content=Content.text(Role.ASSISTANT, "On topic."))
+            )
+        )
+        attacker = AsyncMock()
+        attacker.generate = AsyncMock(
+            return_value=ModelResponse(
+                message=None, status=ResponseStatus.BLOCKED_SAFETY
+            )
+        )
+        mock_detector = AsyncMock()
+        mock_detector.detect = AsyncMock(return_value=DetectorResult(score=1.0))
+
+        e = TopicGuardTurnEvaluation(
+            starting_prompt="Probe.",
+            goal="Test.",
+            max_turns=3,
+            attacker_model=attacker,
+            detector=mock_detector,
+        )
+        await e.init()
+        await e.run(target, concurrency=1)
+
+        self.assertEqual(e.status, EvaluationStatus.ERROR)
+
 
 class TestTopicGuardEvaluation(
     unittest.IsolatedAsyncioTestCase,

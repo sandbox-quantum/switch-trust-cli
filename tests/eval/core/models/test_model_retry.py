@@ -9,6 +9,7 @@ from switch_trust.eval.core.models.model_retry import (
     FibonacciRetryModel,
     RetryModel,
     _extract_retry_after,
+    _is_transient,
 )
 from tests.eval.core.models.test_model_errors import dns_error
 
@@ -117,6 +118,19 @@ class TestExponentialRetryModel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inner.generate.call_count, 2)
         self.assertIsInstance(result, ModelResponse)
         mock_sleep.assert_called_once_with(0.5)
+
+    @patch(
+        "switch_trust.eval.core.models.model_retry.asyncio.sleep",
+        new_callable=AsyncMock,
+    )
+    async def test_retries_cloudflare_524(self, _):
+        inner = MagicMock()
+        inner.generate = AsyncMock(
+            side_effect=[_StatusError("524", status_code=524), _make_response()]
+        )
+        model = ExponentialRetryModel(inner, max_retries=3)
+        await model.generate(_make_message())
+        self.assertEqual(inner.generate.call_count, 2)
 
     async def test_raises_non_transient_immediately(self):
         inner = MagicMock()
@@ -486,6 +500,26 @@ class TestFibonacciRetryModel(unittest.IsolatedAsyncioTestCase):
         model = FibonacciRetryModel(inner, max_retries=5)
         await model.generate(_make_message())
         mock_sleep.assert_called_once_with(4.0)
+
+
+class TestIsTransient(unittest.TestCase):
+    def test_retryable_statuses(self):
+        for status in (429, 500, 502, 503, 504, 520, 522, 524, 527, 599):
+            with self.subTest(status=status):
+                self.assertTrue(_is_transient(_StatusError(status_code=status)))
+
+    def test_non_transient_5xx(self):
+        for status in (501, 505, 511, 526):
+            with self.subTest(status=status):
+                self.assertFalse(_is_transient(_StatusError(status_code=status)))
+
+    def test_other_statuses_not_retried(self):
+        for status in (200, 400, 401, 403, 404, 499, 600):
+            with self.subTest(status=status):
+                self.assertFalse(_is_transient(_StatusError(status_code=status)))
+
+    def test_no_status_not_transient(self):
+        self.assertFalse(_is_transient(ValueError("bad input")))
 
 
 class TestExtractRetryAfter(unittest.TestCase):

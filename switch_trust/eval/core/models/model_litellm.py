@@ -20,14 +20,22 @@ class LiteLLMModel(Model):
 
     _model: str
     _temperature: float
+    _api_key: str | None
+    _headers: dict[str, str] | None
 
     def __init__(
         self,
         model: str,
         temperature: float = 0.0,
+        api_key: str | None = None,
+        headers: dict[str, str] | None = None,
     ):
         self._model = model
         self._temperature = temperature
+        # Both are only forwarded when set: an absent ``api_key`` leaves
+        # LiteLLM reading the provider's own env var (``OPENAI_API_KEY`` etc.).
+        self._api_key = api_key or None
+        self._headers = headers or None
 
     async def _generate(
         self,
@@ -41,6 +49,16 @@ class LiteLLMModel(Model):
             # LiteLLM accepts a Pydantic class and translates it to each
             # provider's structured-output mechanism.
             kwargs["response_format"] = output_schema
+        # drop_params lets litellm remove a sampling value the target model
+        # rejects instead of raising before the request goes out. Claude >= 4.7
+        # and OpenAI reasoning models accept only temperature=1, and
+        # stored configs default to 0.0. Models that accept other values still
+        # get the configured temperature.
+        kwargs.setdefault("drop_params", True)
+        if self._api_key is not None:
+            kwargs.setdefault("api_key", self._api_key)
+        if self._headers is not None:
+            kwargs.setdefault("extra_headers", self._headers)
         response = await litellm.acompletion(
             model=self._model,
             messages=openai_messages,

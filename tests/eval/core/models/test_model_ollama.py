@@ -117,6 +117,7 @@ class TestOllamaModel(unittest.IsolatedAsyncioTestCase):
             mock_cls.assert_called_once_with(
                 base_url="http://myhost:11434/v1",
                 api_key="ollama",
+                default_headers=None,
             )
 
     def test_init_default_host(self):
@@ -125,6 +126,22 @@ class TestOllamaModel(unittest.IsolatedAsyncioTestCase):
             mock_cls.assert_called_once_with(
                 base_url="http://localhost:11434/v1",
                 api_key="ollama",
+                default_headers=None,
+            )
+
+    def test_init_passes_key_and_headers(self):
+        with patch(
+            "switch_trust.eval.core.models.model_ollama.AsyncOpenAI"
+        ) as mock_cls:
+            OllamaModel(
+                model="llama3",
+                api_key="gw-key",
+                headers={"X-Gateway": "abc"},
+            )
+            mock_cls.assert_called_once_with(
+                base_url="http://localhost:11434/v1",
+                api_key="gw-key",
+                default_headers={"X-Gateway": "abc"},
             )
 
 

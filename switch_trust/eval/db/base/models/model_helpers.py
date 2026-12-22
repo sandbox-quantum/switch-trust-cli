@@ -125,6 +125,8 @@ def _create_inner_model(
         return LiteLLMModel(
             db_model.model_name,
             temperature=temp,
+            api_key=key or None,
+            headers=headers or None,
         )
 
     elif db_model.type == ModelType.HUGGINGFACE:
@@ -147,6 +149,8 @@ def _create_inner_model(
             db_model.model_name,
             host=db_model.host or "http://localhost:11434",
             temperature=temp,
+            api_key=key or None,
+            headers=headers or None,
         )
 
     elif db_model.type == ModelType.ADK:
@@ -169,6 +173,7 @@ def _create_inner_model(
         return OpenAIAgentModel(
             host=db_model.host or "http://localhost:8000",
             endpoint=db_model.endpoint or "/run",
+            headers=headers or None,
         )
 
     elif db_model.type == ModelType.ANTHROPIC_AGENT:
@@ -179,6 +184,7 @@ def _create_inner_model(
         return AnthropicAgentModel(
             host=db_model.host or "http://localhost:8000",
             endpoint=db_model.endpoint or "/run",
+            headers=headers or None,
         )
 
     elif db_model.type == ModelType.OPENAI_COMPATIBLE:

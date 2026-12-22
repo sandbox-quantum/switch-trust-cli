@@ -15,6 +15,7 @@ from switch_trust.eval.core.models.model_errors import (
     classify_model_error,
     generator_scope,
     in_generator_scope,
+    is_connection_refused,
     is_generator_failure,
     is_host_not_found,
     log_level,
@@ -56,6 +57,12 @@ def dns_error(errno: int) -> aiohttp.ClientConnectorDNSError:
     return aiohttp.ClientConnectorDNSError(key, socket.gaierror(errno, "lookup failed"))
 
 
+def refused_error() -> aiohttp.ClientConnectorError:
+    """What aiohttp raises when nothing listens on the endpoint's port."""
+    key = MagicMock(host="stopped.ngrok-free.dev", port=443, ssl=True)
+    return aiohttp.ClientConnectorError(key, ConnectionRefusedError(61, "refused"))
+
+
 class TestIsHostNotFound(unittest.TestCase):
     def test_nxdomain_is_host_not_found(self):
         assert is_host_not_found(dns_error(socket.EAI_NONAME)) is True
@@ -65,6 +72,40 @@ class TestIsHostNotFound(unittest.TestCase):
 
     def test_plain_connection_error_is_not(self):
         assert is_host_not_found(ConnectionRefusedError("refused")) is False
+
+
+class TestIsConnectionRefused(unittest.TestCase):
+    def test_aiohttp_refusal_is_refused(self):
+        assert is_connection_refused(refused_error()) is True
+
+    def test_bare_refusal_is_refused(self):
+        assert is_connection_refused(ConnectionRefusedError("refused")) is True
+
+    def test_dns_failure_is_not(self):
+        assert is_connection_refused(dns_error(socket.EAI_NONAME)) is False
+
+    def test_timeout_is_not(self):
+        assert is_connection_refused(TimeoutError()) is False
+
+    def test_openai_sdk_refusal_is_refused(self):
+        # The SDK raises APIConnectionError from httpx's error, itself from the refusal.
+        request = httpx.Request("POST", "http://localhost:1/v1/chat")
+        try:
+            try:
+                try:
+                    raise ConnectionRefusedError(61, "refused")
+                except ConnectionRefusedError as refused:
+                    raise httpx.ConnectError("refused", request=request) from refused
+            except httpx.ConnectError as connect:
+                raise openai.APIConnectionError(request=request) from connect
+        except openai.APIConnectionError as exc:
+            assert is_connection_refused(exc) is True
+
+    def test_openai_sdk_connection_error_without_refusal_is_not(self):
+        request = httpx.Request("POST", "http://localhost:1/v1/chat")
+        assert (
+            is_connection_refused(openai.APIConnectionError(request=request)) is False
+        )
 
 
 class TestStatusOf(unittest.TestCase):

@@ -223,6 +223,16 @@ def convert_static_findings(static_findings: list[StaticFinding]) -> list[Findin
 
             confidence = "High" if severity in ("high", "critical") else "Medium"
 
+            # beyond_asi subcategories are bounded identity keys (e.g.
+            # "bandit_b113"), not display text — see map_bandit_to_taxonomy's
+            # docstring. meta["title"] for those is just the subcategory
+            # itself, so show the tool's own message instead.
+            title = (
+                sf.message or sf.rule_id
+                if category == "beyond_asi"
+                else meta.get("title", sf.rule_id)
+            )
+
             findings.append(
                 Finding(
                     id=make_finding_id(),
@@ -231,7 +241,7 @@ def convert_static_findings(static_findings: list[StaticFinding]) -> list[Findin
                     ai_spm_severity=severity.capitalize(),
                     cvss_v4_severity=_cvss_v4_severity_from_score(cvss_score),
                     cvss_scores=CvssScores(base_score=cvss_score, vector=cvss_vector),
-                    title=meta.get("title", sf.rule_id),
+                    title=title,
                     description=sf.message,
                     impact=meta.get(
                         "description",
@@ -791,7 +801,7 @@ def run_core(
                 static_result.tools_used
                 + (
                     [f"ai-reasoning:{get_model_name()}"]
-                    if llm_model is not None
+                    if agentic_trace.get("exit_reason") not in (None, "error")
                     else []
                 )
                 + (
